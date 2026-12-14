@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/text/language"
 
-	"github.com/Gurux/gxcommon-go"
+	"github.com/Gurux/gxcommon-go/v2"
 )
 
 // ExampleGetType demonstrates the generic GetType helper.
