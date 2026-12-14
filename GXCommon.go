@@ -1,3 +1,30 @@
+// --------------------------------------------------------------------------
+// Gurux Ltd
+//
+// Copyright (c) Gurux Ltd.
+//
+// This file is part of Gurux Device Framework.
+//
+// Commit: $Format:%H$
+// Date:   $Format:%cI$
+//
+// This software is available under either of the following licenses:
+//
+// 1. GNU General Public License, version 2 only (GPL-2.0-only).
+//    See the LICENSE file included with this distribution.
+//
+// 2. A commercial license granted by Gurux Ltd under a separate written
+//    agreement. Use under this option requires a valid commercial license
+//    and is governed by the terms of that agreement.
+//
+// If you have not obtained a commercial license from Gurux Ltd,
+// use of this software is governed by GPL-2.0-only.
+//
+// Commercial licensing: https://www.gurux.fi/
+//
+// SPDX-License-Identifier: GPL-2.0-only OR LicenseRef-Gurux-Commercial
+// --------------------------------------------------------------------------
+
 package gxcommon
 
 import (
@@ -10,39 +37,6 @@ import (
 
 	"golang.org/x/text/language"
 )
-
-// --------------------------------------------------------------------------
-//
-//	Gurux Ltd
-//
-// Filename:        $HeadURL$
-//
-// Version:         $Revision$,
-//
-//	$Date$
-//	$Author$
-//
-// # Copyright (c) Gurux Ltd
-//
-// ---------------------------------------------------------------------------
-//
-//	DESCRIPTION
-//
-// This file is a part of Gurux Device Framework.
-//
-// Gurux Device Framework is Open Source software; you can redistribute it
-// and/or modify it under the terms of the GNU General Public License
-// as published by the Free Software Foundation; version 2 of the License.
-// Gurux Device Framework is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-// See the GNU General Public License for more details.
-//
-// More information of Gurux products: https://www.gurux.org
-//
-// This code is licensed under the GNU General Public License v2.
-// Full text may be retrieved at http://www.gnu.org/licenses/gpl-2.0.txt
-// ---------------------------------------------------------------------------
 
 // DataType specifies a supported value type for conversion helpers.
 // It is used by the generic conversion utilities to indicate the kind of
@@ -129,8 +123,9 @@ func AllDataTypes() []DataType {
 	}
 }
 
-// GetType returns the DataType that corresponds to T.
-func GetType[T any]() DataType {
+// TypeOf returns the DataType that corresponds to T.
+// Unsupported Go types return DataTypeUnknown.
+func TypeOf[T any]() DataType {
 	var zero T
 	switch any(zero).(type) {
 	case string:
@@ -139,6 +134,8 @@ func GetType[T any]() DataType {
 		return DataTypeBytes
 	case uint8:
 		return DataTypeUint8
+	case int8:
+		return DataTypeInt8
 	case int16:
 		return DataTypeInt16
 	case int32:
@@ -156,6 +153,11 @@ func GetType[T any]() DataType {
 	}
 }
 
+// GetType returns the DataType that corresponds to T.
+//
+// Deprecated: Use [TypeOf] instead.
+func GetType[T any]() DataType { return TypeOf[T]() }
+
 // ToString converts a supported value to a string.
 //
 // Byte slices are returned as space-separated uppercase hex.
@@ -170,8 +172,11 @@ func ToString(value any) (string, error) {
 	return str, nil
 }
 
-// BytesToAny2 converts b to a value of the given DataType.
-func BytesToAny2(b []byte, t DataType, order binary.ByteOrder) (any, error) {
+// BytesToValue converts b to the specified DataType using order for numbers.
+// Byte slices are copied. Insufficient input returns io.ErrUnexpectedEOF for
+// multi-byte numbers or an error wrapping ErrBufferTooSmall for single bytes.
+// Unsupported types return ErrInvalidArgument.
+func BytesToValue(b []byte, t DataType, order binary.ByteOrder) (any, error) {
 	switch t {
 	case DataTypeString:
 		return BytesToAny[string](b, order)
@@ -198,13 +203,22 @@ func BytesToAny2(b []byte, t DataType, order binary.ByteOrder) (any, error) {
 	}
 }
 
+// BytesToAny2 converts b to a value of the given DataType.
+//
+// Deprecated: Use [BytesToValue] instead.
+func BytesToAny2(b []byte, t DataType, order binary.ByteOrder) (any, error) {
+	return BytesToValue(b, t, order)
+}
+
 // BytesToAny converts b to type T using the given byte order.
+// Strings preserve UTF-8 bytes and byte slices are copied. Short numeric input
+// returns io.ErrUnexpectedEOF for multi-byte values or wraps ErrBufferTooSmall
+// for single-byte values. Unsupported types wrap ErrInvalidArgument.
 func BytesToAny[T any](b []byte, order binary.ByteOrder) (T, error) {
 	var zero T
 
 	switch any(zero).(type) {
 	case string:
-		// koko puskuri UTF-8:na
 		return any(string(b)).(T), nil
 
 	case []byte:
@@ -214,9 +228,14 @@ func BytesToAny[T any](b []byte, order binary.ByteOrder) (T, error) {
 
 	case uint8:
 		if len(b) < 1 {
-			return zero, fmt.Errorf("buffer too short for uint8")
+			return zero, argumentError(ErrBufferTooSmall, msgShortValue)
 		}
 		return any(b[0]).(T), nil
+	case int8:
+		if len(b) < 1 {
+			return zero, argumentError(ErrBufferTooSmall, msgShortValue)
+		}
+		return any(int8(b[0])).(T), nil
 	case int16:
 		var v int16
 		if err := readFixed(b, order, &v); err != nil {
@@ -256,7 +275,7 @@ func BytesToAny[T any](b []byte, order binary.ByteOrder) (T, error) {
 		return any(v).(T), nil
 	}
 
-	return zero, fmt.Errorf("unsupported target type %T", zero)
+	return zero, argumentError(ErrInvalidArgument, msgUnsupportedValue, zero)
 }
 
 // readFixed is used to read value to the output.
@@ -270,7 +289,7 @@ func readFixed(b []byte, order binary.ByteOrder, out any) error {
 	case *int64, *uint64:
 		need = 8
 	default:
-		return fmt.Errorf("unsupported fixed-size type %T", out)
+		return argumentError(ErrInvalidArgument, msgUnsupportedValue, out)
 	}
 	if len(b) < need {
 		return io.ErrUnexpectedEOF
@@ -279,6 +298,9 @@ func readFixed(b []byte, order binary.ByteOrder, out any) error {
 }
 
 // ToBytes converts a supported value to bytes using the given byte order.
+// Strings use UTF-8 and byte slices are returned directly without copying.
+// Integer widths follow their Go types; int and uint use eight bytes.
+// Unsupported types return an error wrapping ErrInvalidArgument.
 func ToBytes(v any, order binary.ByteOrder) ([]byte, error) {
 	if v == nil {
 		return []byte{}, nil
@@ -290,6 +312,8 @@ func ToBytes(v any, order binary.ByteOrder) ([]byte, error) {
 		return []byte(x), nil
 	case uint8:
 		return []byte{any(x).(byte)}, nil
+	case int8:
+		return []byte{byte(x)}, nil
 	case int16:
 		return writeFixed(order, x)
 	case int32:
@@ -307,7 +331,7 @@ func ToBytes(v any, order binary.ByteOrder) ([]byte, error) {
 	case uint:
 		return writeFixed(order, uint64(x))
 	}
-	return nil, fmt.Errorf("ToBytes: unsupported type %T", v)
+	return nil, argumentError(ErrInvalidArgument, msgUnsupportedValue, v)
 }
 
 func writeFixed[T any](order binary.ByteOrder, x T) ([]byte, error) {
@@ -350,12 +374,14 @@ func Language() language.Tag {
 //
 // The returned buffered channel immediately receives the current language and
 // then receives future values when SetLanguage changes the language.
+// Slow listeners may miss changes because delivery is nonblocking.
+// Callers must not send to or close the channel; use Unsubscribe to release it.
 func Subscribe() chan language.Tag {
 	ch := make(chan language.Tag, 1)
 	mu.Lock()
 	subs[ch] = struct{}{}
-	mu.Unlock()
 	ch <- Language()
+	mu.Unlock()
 	return ch
 }
 
@@ -371,15 +397,12 @@ func Unsubscribe(ch chan language.Tag) {
 	mu.Unlock()
 }
 
-// notify notifies subscribes when language is changed.
+// notify holds the subscriber read lock during nonblocking delivery so that
+// Unsubscribe cannot close a channel between lookup and send.
 func notify(lang language.Tag) {
 	mu.RLock()
-	list := make([]chan language.Tag, 0, len(subs))
+	defer mu.RUnlock()
 	for ch := range subs {
-		list = append(list, ch)
-	}
-	mu.RUnlock()
-	for _, ch := range list {
 		select {
 		case ch <- lang:
 		default:

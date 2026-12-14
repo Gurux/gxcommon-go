@@ -1,4 +1,4 @@
-module github.com/Gurux/gxcommon-go
+module github.com/Gurux/gxcommon-go/v2
 
 go 1.25.2
 
